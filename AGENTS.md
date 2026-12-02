@@ -155,7 +155,8 @@ Gotchas, all verified against the live API:
   keep the other tags. Omitted fields (name, description, picture) are kept.
 - **The API doesn't list private uploads or drafts.** The CLI records every
   upload/visibility change it makes in `.soundmix-uploads.json` (next to
-  `.env`; override with `MIXCLOUD_LEDGER`), and `list --include-private`
+  `.env`; override with `MIXCLOUD_LEDGER` in the process environment, never
+  in `.env`), and `list --include-private`
   merges those in. Shows made elsewhere that are private can only be fetched
   by key.
 - **Newly published shows take minutes to appear** in listings and in the

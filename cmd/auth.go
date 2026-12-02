@@ -138,7 +138,7 @@ The token is verified and then written to MIXCLOUD_ACCESS_TOKEN in the
 			}
 			saved := ""
 			if !noSave {
-				if err := setDotEnv(g.envFile, envToken, token); err != nil {
+				if err := setDotEnv(g.envFile, envToken, token, g.envFileNamed); err != nil {
 					return fmt.Errorf("saving token to %s: %w", g.envFile, err)
 				}
 				saved = g.envFile
@@ -298,7 +298,7 @@ settings.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if _, err := os.Stat(g.envFile); err == nil {
-				if err := setDotEnv(g.envFile, envToken, ""); err != nil {
+				if err := setDotEnv(g.envFile, envToken, "", g.envFileNamed); err != nil {
 					return err
 				}
 			}

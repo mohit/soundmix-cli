@@ -94,8 +94,11 @@ After a publish, the CLI confirms the show is actually public.
 ### Private shows
 
 Mixcloud's API doesn't list private uploads or drafts. The CLI keeps a local
-record of the shows it uploads (`.soundmix-uploads.json`, gitignored), and
-`uploads list --include-private` uses it.
+record of the shows it uploads (`.soundmix-uploads.json` next to `.env`,
+gitignored), and `uploads list --include-private` uses it. To keep it
+elsewhere, set `MIXCLOUD_LEDGER` in the environment; it is ignored in `.env`
+files. The CLI doesn't follow a symlink at the record's path and only
+rewrites a file that is already an upload record.
 
 ## Library
 
