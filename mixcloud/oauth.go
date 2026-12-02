@@ -19,6 +19,10 @@ type OAuthConfig struct {
 	// RedirectURI is optional. When empty, Mixcloud shows the authorization
 	// code on screen for the user to copy back into your app.
 	RedirectURI string
+	// State is optional. When set, it is sent in the authorize URL and
+	// returned on the redirect; the receiver must reject redirects whose
+	// state differs.
+	State string
 }
 
 // AuthorizeURL returns the URL to send the user to so they can grant your
@@ -27,6 +31,9 @@ func (c *Client) AuthorizeURL(cfg OAuthConfig) string {
 	q := url.Values{"client_id": {cfg.ClientID}}
 	if cfg.RedirectURI != "" {
 		q.Set("redirect_uri", cfg.RedirectURI)
+	}
+	if cfg.State != "" {
+		q.Set("state", cfg.State)
 	}
 	u := c.oauthURL.ResolveReference(&url.URL{Path: "authorize"})
 	u.RawQuery = q.Encode()

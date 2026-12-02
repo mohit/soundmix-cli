@@ -89,3 +89,11 @@ body should be the caller's decision.
 (as documented). `url.Error`s are rewritten to redact `access_token`,
 `client_secret` and `code`; paging links are only followed if they point at
 the API host, so a tampered response can't exfiltrate the token.
+
+**Loopback login is bound to its attempt.** With a `localhost`/`127.0.0.1`/`::1`
+redirect URI, `auth login` puts a fresh 256-bit `state` in the authorize URL,
+listens on an explicit loopback IP (`localhost` binds 127.0.0.1), and ignores
+every callback that doesn't carry exactly that state. Only the first matching
+callback is exchanged; the listener closes after it. Without this, any page
+the operator's browser opens (or another local user) could deliver a code
+issued for a different Mixcloud account and log the CLI in as that account.
