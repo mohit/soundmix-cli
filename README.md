@@ -42,7 +42,10 @@ go build -o soundmix-cli .
 
    Open the printed URL, approve, and paste the code that Mixcloud shows.
    For a non-interactive flow, run `auth url`, then `auth login --code CODE`.
-   The access token is saved to `.env`.
+   With a `http://localhost:PORT/callback` redirect URI, `auth login` listens
+   on 127.0.0.1 (or ::1) and accepts only the one redirect that carries the
+   random `state` from the URL it printed; open that URL, not one from
+   `auth url`. The access token is saved to `.env`.
 
 ## Usage
 

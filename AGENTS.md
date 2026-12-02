@@ -89,6 +89,11 @@ soundmix-cli auth status --json      # verify
 The token is saved to `MIXCLOUD_ACCESS_TOKEN` in `.env`. Never ask for the
 user's Mixcloud password.
 
+With a loopback `MIXCLOUD_REDIRECT_URI` (e.g. `http://localhost:8765/callback`),
+plain `auth login` waits for the redirect itself and accepts it only if it
+carries the random `state` from the URL that command printed, so the owner
+must open that URL (not one from `auth url`).
+
 ### Shows are keys
 
 A show is identified by its key: `username/slug`, `/username/slug/` or a

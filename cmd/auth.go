@@ -3,6 +3,9 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -10,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -102,7 +106,8 @@ a URL and approve access once. There are three ways to finish:
      then run "auth login --code CODE".
   3. Local callback: register http://localhost:PORT/callback as your app's
      redirect URI and pass it with --redirect-uri; the code is captured
-     automatically.
+     automatically. Only the redirect carrying the random state from the
+     URL this command prints is accepted.
 
 The token is verified and then written to MIXCLOUD_ACCESS_TOKEN in the
 .env file (unless --no-save).`,
@@ -168,10 +173,15 @@ The token is verified and then written to MIXCLOUD_ACCESS_TOKEN in the
 // obtainCode gets an authorization code either by running a local callback
 // server (for localhost redirect URIs) or by prompting on stdin.
 func obtainCode(ctx context.Context, g *globalOptions, client *mixcloud.Client, cfg mixcloud.OAuthConfig) (string, error) {
-	authURL := client.AuthorizeURL(cfg)
 	if u, err := url.Parse(cfg.RedirectURI); err == nil && isLoopback(u) {
-		return waitForCallback(ctx, g, u, authURL)
+		state, err := newOAuthState()
+		if err != nil {
+			return "", err
+		}
+		cfg.State = state
+		return waitForCallback(ctx, g, u, client.AuthorizeURL(cfg), state)
 	}
+	authURL := client.AuthorizeURL(cfg)
 	if !isTerminal(g.stdin) {
 		return "", usagef("no --code given and stdin is not a terminal; run \"soundmix-cli auth url\", open the URL, then pass the code with --code")
 	}
@@ -197,11 +207,32 @@ func isLoopback(u *url.URL) bool {
 	return h == "localhost" || h == "127.0.0.1" || h == "::1"
 }
 
-func waitForCallback(ctx context.Context, g *globalOptions, redirect *url.URL, authURL string) (string, error) {
-	addr := redirect.Host
-	if redirect.Port() == "" {
-		addr = net.JoinHostPort(redirect.Hostname(), "80")
+// newOAuthState returns an unguessable value that binds a loopback callback
+// to the authorize URL of this login attempt.
+func newOAuthState() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generating OAuth state: %w", err)
 	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// callbackStateOK reports whether q carries exactly one state, equal to want.
+func callbackStateOK(q url.Values, want string) bool {
+	got := q["state"]
+	return len(got) == 1 && subtle.ConstantTimeCompare([]byte(got[0]), []byte(want)) == 1
+}
+
+func waitForCallback(ctx context.Context, g *globalOptions, redirect *url.URL, authURL, state string) (string, error) {
+	host := redirect.Hostname()
+	if host == "localhost" {
+		host = "127.0.0.1"
+	}
+	port := redirect.Port()
+	if port == "" {
+		port = "80"
+	}
+	addr := net.JoinHostPort(host, port)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return "", fmt.Errorf("listening on %s for the OAuth callback: %w", addr, err)
@@ -211,6 +242,21 @@ func waitForCallback(ctx context.Context, g *globalOptions, redirect *url.URL, a
 		err  error
 	}
 	ch := make(chan result, 1)
+	var (
+		mu   sync.Mutex
+		used bool
+	)
+	// claim marks the attempt as answered; only the first matching request
+	// may deliver a result.
+	claim := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if used {
+			return false
+		}
+		used = true
+		return true
+	}
 	path := redirect.Path
 	if path == "" {
 		path = "/"
@@ -218,21 +264,30 @@ func waitForCallback(ctx context.Context, g *globalOptions, redirect *url.URL, a
 	mux := http.NewServeMux()
 	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		if !callbackStateOK(q, state) {
+			http.Error(w, "This redirect does not belong to the current soundmix-cli login; open the URL that command printed.", http.StatusBadRequest)
+			return
+		}
 		if e := q.Get("error"); e != "" {
+			if !claim() {
+				http.Error(w, "Login already completed", http.StatusConflict)
+				return
+			}
 			http.Error(w, "Authorization failed: "+e, http.StatusBadRequest)
 			ch <- result{err: fmt.Errorf("authorization denied: %s", e)}
 			return
 		}
-		code := q.Get("code")
-		if code == "" {
+		codes := q["code"]
+		if len(codes) != 1 || codes[0] == "" {
 			http.Error(w, "Missing code", http.StatusBadRequest)
 			return
 		}
-		fmt.Fprintln(w, "soundmix-cli is authorized. You can close this window.")
-		select {
-		case ch <- result{code: code}:
-		default:
+		if !claim() {
+			http.Error(w, "Login already completed", http.StatusConflict)
+			return
 		}
+		fmt.Fprintln(w, "soundmix-cli is authorized. You can close this window.")
+		ch <- result{code: codes[0]}
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go srv.Serve(ln)
