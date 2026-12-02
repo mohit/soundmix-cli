@@ -48,6 +48,8 @@ type fakeAPI struct {
 	// audioLength of /dj/friday-mix/; hidden makes anonymous requests 404.
 	audioLength int
 	hidden      bool
+	// oauthURL, when set, is passed to the CLI as MIXCLOUD_OAUTH_URL.
+	oauthURL string
 }
 
 func newFakeAPI(t *testing.T) *fakeAPI {
@@ -111,16 +113,21 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	return f
 }
 
-// runCLI runs the CLI in dir with a .env pointing at api.
+// runCLI runs the CLI in dir with the process environment pointing at api
+// and, unless dir already has one, a .env holding a token.
 func runCLI(t *testing.T, dir string, api *fakeAPI, stdin string, args ...string) (int, string, string) {
 	t.Helper()
 	for _, k := range []string{envToken, envAPIURL, envClientID, envSecret, envRedirectURI, envOAuthURL, envEnvFile} {
 		t.Setenv(k, "")
 		os.Unsetenv(k)
 	}
+	t.Setenv(envAPIURL, api.URL)
+	if api.oauthURL != "" {
+		t.Setenv(envOAuthURL, api.oauthURL)
+	}
 	env := filepath.Join(dir, ".env")
 	if _, err := os.Stat(env); os.IsNotExist(err) {
-		content := fmt.Sprintf("%s=test-token\n%s=%s\n", envToken, envAPIURL, api.URL)
+		content := fmt.Sprintf("%s=test-token\n", envToken)
 		if err := os.WriteFile(env, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -342,12 +349,12 @@ func TestNotFoundExitCode(t *testing.T) {
 func TestAuthErrorExitCode(t *testing.T) {
 	api := newFakeAPI(t)
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, ".env"), []byte(envAPIURL+"="+api.URL+"\n"+envToken+"=bad\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, ".env"), []byte(envToken+"=bad\n"), 0o600)
 	code, _, stderr := runCLI(t, dir, api, "", "uploads", "quota")
 	if code != exitAuth {
 		t.Fatalf("exit %d, stderr %s", code, stderr)
 	}
-	os.WriteFile(filepath.Join(dir, ".env"), []byte(envAPIURL+"="+api.URL+"\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, ".env"), []byte("# no token\n"), 0o600)
 	code, _, stderr = runCLI(t, dir, api, "", "uploads", "list")
 	if code != exitAuth || !strings.Contains(stderr, "auth login") {
 		t.Fatalf("exit %d, stderr %s", code, stderr)
@@ -367,7 +374,8 @@ func TestLoginWithCodeSavesToken(t *testing.T) {
 	defer oauth.Close()
 	dir := t.TempDir()
 	env := filepath.Join(dir, ".env")
-	os.WriteFile(env, []byte("# creds\n"+envClientID+"=id\n"+envSecret+"=secret\n"+envAPIURL+"="+api.URL+"\n"+envOAuthURL+"="+oauth.URL+"/oauth/\n"), 0o600)
+	os.WriteFile(env, []byte("# creds\n"+envClientID+"=id\n"+envSecret+"=secret\n"), 0o600)
+	api.oauthURL = oauth.URL + "/oauth/"
 	code, stdout, stderr := runCLI(t, dir, api, "", "auth", "login", "--code", "https://example.com/cb?code=the-code")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, stderr)
@@ -399,6 +407,34 @@ func TestDotEnvParsing(t *testing.T) {
 	}
 	if v["A"] != "1" || v["B"] != "two words" || v["C"] != "x y" || v["D"] != "plain" {
 		t.Fatalf("%v", v)
+	}
+}
+
+func TestDotEnvOnlySetsCredentialKeys(t *testing.T) {
+	ignored := []string{envAPIURL, envOAuthURL, envLedger, envEnvFile, "HTTPS_PROXY", "SSL_CERT_FILE", "SOUNDMIX_TEST_OTHER"}
+	allowed := []string{envToken, envClientID, envSecret, envRedirectURI}
+	for _, k := range append(append([]string{}, ignored...), allowed...) {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	var b strings.Builder
+	for _, k := range append(append([]string{}, ignored...), allowed...) {
+		b.WriteString(k + "=http://127.0.0.1:1/\n")
+	}
+	p := filepath.Join(t.TempDir(), ".env")
+	os.WriteFile(p, []byte(b.String()), 0o600)
+	if err := loadDotEnv(p); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range ignored {
+		if v, set := os.LookupEnv(k); set {
+			t.Errorf("%s was set from .env to %q", k, v)
+		}
+	}
+	for _, k := range allowed {
+		if os.Getenv(k) == "" {
+			t.Errorf("%s was not set from .env", k)
+		}
 	}
 }
 

@@ -89,3 +89,11 @@ body should be the caller's decision.
 (as documented). `url.Error`s are rewritten to redact `access_token`,
 `client_secret` and `code`; paging links are only followed if they point at
 the API host, so a tampered response can't exfiltrate the token.
+
+**Untrusted `.env`.** The `.env` file is found in the working directory, so
+it may come from someone else (a cloned repo, a shared folder). It may only
+set `MIXCLOUD_CLIENT_ID`, `MIXCLOUD_CLIENT_SECRET`, `MIXCLOUD_REDIRECT_URI`
+and `MIXCLOUD_ACCESS_TOKEN`; other keys are ignored (2026-12-02). Endpoint
+overrides (`MIXCLOUD_API_URL`, `MIXCLOUD_OAUTH_URL`), `MIXCLOUD_LEDGER` and
+anything else that could send credentials elsewhere (`HTTPS_PROXY`,
+`SSL_CERT_FILE`, …) come only from the process environment.
