@@ -31,10 +31,13 @@ var Version = "dev"
 type globalOptions struct {
 	jsonOut bool
 	envFile string
-	token   string
-	stdout  io.Writer
-	stderr  io.Writer
-	stdin   io.Reader
+	// envFileNamed is set when the operator chose the .env file with
+	// --env-file or MIXCLOUD_ENV_FILE, rather than the default ./.env.
+	envFileNamed bool
+	token        string
+	stdout       io.Writer
+	stderr       io.Writer
+	stdin        io.Reader
 }
 
 // usageError marks errors caused by bad input, so they exit with code 2.
@@ -81,11 +84,16 @@ Run "soundmix-cli auth login" once to get an access token.`,
 			if path == "" {
 				path = os.Getenv(envEnvFile)
 			}
+			g.envFileNamed = path != ""
 			if path == "" {
 				path = ".env"
 			}
 			g.envFile = path
-			return loadDotEnv(path)
+			ignored, err := loadDotEnv(path)
+			for _, k := range ignored {
+				g.infof("Warning: ignoring %s in %s; set it in the environment instead.\n", k, path)
+			}
+			return err
 		},
 	}
 	pf := root.PersistentFlags()

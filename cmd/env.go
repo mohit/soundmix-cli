@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -22,23 +24,33 @@ const (
 	envEnvFile     = "MIXCLOUD_ENV_FILE"
 )
 
+// processEnvOnly are variables a .env file may not set: they name files the
+// CLI writes, and a .env in the working directory may be someone else's.
+var processEnvOnly = map[string]bool{envLedger: true}
+
 // loadDotEnv reads KEY=VALUE pairs from path into the process environment,
 // without overriding variables that are already set. A missing file is not
-// an error.
-func loadDotEnv(path string) error {
+// an error. It returns the processEnvOnly keys it skipped.
+func loadDotEnv(path string) (ignored []string, err error) {
 	vals, err := readDotEnv(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	for k, v := range vals {
+		// Upper-cased because Windows environment names ignore case.
+		if processEnvOnly[strings.ToUpper(k)] {
+			ignored = append(ignored, k)
+			continue
+		}
 		if _, set := os.LookupEnv(k); !set {
 			os.Setenv(k, v)
 		}
 	}
-	return nil
+	sort.Strings(ignored)
+	return ignored, nil
 }
 
 func readDotEnv(path string) (map[string]string, error) {
@@ -84,9 +96,25 @@ func unquote(v string) string {
 
 // setDotEnv sets (or with value "" removes) key in the .env file at path,
 // preserving other lines, and makes the file readable only by its owner.
-func setDotEnv(path, key, value string) error {
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+// Unless followSymlink is set (the operator named the file), a symlink at
+// path is refused rather than written through.
+func setDotEnv(path, key, value string, followSymlink bool) error {
+	open := openNoFollow
+	if followSymlink {
+		open = os.OpenFile
+	}
+	f, err := open(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		return err
+	} else if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s: not a regular file", path)
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
 		return err
 	}
 	var lines []string
@@ -114,8 +142,11 @@ func setDotEnv(path, key, value string) error {
 	if content != "" {
 		content += "\n"
 	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+	if _, err := f.WriteAt([]byte(content), 0); err != nil {
 		return err
 	}
-	return os.Chmod(path, 0o600)
+	if err := f.Truncate(int64(len(content))); err != nil {
+		return err
+	}
+	return f.Chmod(0o600)
 }

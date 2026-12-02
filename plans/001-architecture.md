@@ -70,6 +70,17 @@ and the visibility it last set in `.soundmix-uploads.json`. That file is used fo
 shows published but not yet counted. It's best-effort: failures to write it
 only warn, and shows managed outside the CLI are unknown to it.
 
+A `.env` in the working directory may have been written by someone else, so
+the ledger path can't come from one: `MIXCLOUD_LEDGER` is read only from the
+process environment (a `.env` value is ignored with a warning), otherwise
+the ledger sits next to the `.env` file. The ledger is opened once without
+following a symlink, must be a regular file holding exactly
+`{"uploads": [...]}`, and is written back through that same open file. A
+missing ledger is created with exclusive create, and only when there is
+something to record. `auth login`/`logout` likewise refuse to write through
+a symlink at the default `./.env`; a file named with `--env-file` or
+`MIXCLOUD_ENV_FILE` is followed as before.
+
 **Status model.** Derived per show: in profile listing → `public`;
 anonymously unreachable → `draft` (or `scheduled` if the ledger says so);
 reachable and ledger says public → `public`; otherwise reachable shows are

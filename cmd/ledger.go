@@ -1,9 +1,12 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,7 +19,8 @@ import (
 // The ledger is a local record of uploads made by this CLI. It exists
 // because the API has no way to list private (unlisted) uploads or drafts,
 // and newly published shows take a while to appear in a user's listing.
-// It lives next to the .env file unless MIXCLOUD_LEDGER says otherwise.
+// It lives next to the .env file unless MIXCLOUD_LEDGER in the process
+// environment says otherwise.
 
 const envLedger = "MIXCLOUD_LEDGER"
 
@@ -38,10 +42,21 @@ type ledgerEntry struct {
 }
 
 type ledger struct {
-	path    string
+	path string
+	// file is the ledger as opened by openLedger, or nil if there was none.
+	// save writes to this file, never to whatever path names later.
+	file    *os.File
 	Entries []ledgerEntry `json:"uploads"`
 }
 
+var (
+	errSymlink   = errors.New("symbolic link not followed")
+	errNotLedger = errors.New(`not an upload record (expected a JSON object with only an "uploads" list)`)
+)
+
+// ledgerPath is MIXCLOUD_LEDGER from the process environment, or the file
+// next to the .env file. loadDotEnv never sets MIXCLOUD_LEDGER, so a .env
+// file can't redirect ledger writes.
 func (g *globalOptions) ledgerPath() string {
 	if p := os.Getenv(envLedger); p != "" {
 		return p
@@ -49,28 +64,102 @@ func (g *globalOptions) ledgerPath() string {
 	return filepath.Join(filepath.Dir(g.envFile), ".soundmix-uploads.json")
 }
 
+// loadLedger reads the ledger for display; it can't be saved.
 func (g *globalOptions) loadLedger() (*ledger, error) {
-	l := &ledger{path: g.ledgerPath()}
-	data, err := os.ReadFile(l.path)
+	l, err := openLedger(g.ledgerPath(), os.O_RDONLY)
+	if err != nil {
+		return nil, err
+	}
+	l.close()
+	return l, nil
+}
+
+// openLedger opens the ledger at path without following a symlink, and
+// refuses anything that isn't a regular file holding a ledger document.
+// A missing file gives an empty ledger. With os.O_RDWR the file stays open
+// for save; call close when done.
+func openLedger(path string, flag int) (*ledger, error) {
+	l := &ledger{path: path}
+	f, err := openNoFollow(path, flag, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return l, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(data, l); err != nil {
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("%s: not a regular file", path)
+	}
+	var data []byte
+	if err == nil {
+		data, err = io.ReadAll(f)
+	}
+	if err == nil {
+		l.Entries, err = decodeLedger(data)
+		if err != nil {
+			err = fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if err != nil {
+		f.Close()
 		return nil, err
 	}
+	l.file = f
 	return l, nil
 }
 
+// decodeLedger accepts only what save writes, so a JSON file that isn't a
+// ledger is never rewritten as one.
+func decodeLedger(data []byte) ([]ledgerEntry, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, errNotLedger
+	}
+	raw, ok := doc["uploads"]
+	if !ok || len(doc) != 1 {
+		return nil, errNotLedger
+	}
+	var entries []ledgerEntry
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&entries); err != nil {
+		return nil, errNotLedger
+	}
+	return entries, nil
+}
+
+func (l *ledger) close() {
+	if l.file != nil {
+		l.file.Close()
+		l.file = nil
+	}
+}
+
+// save writes the ledger back to the file openLedger opened. If there was
+// no file, it creates one, failing if anything has appeared at the path
+// since. An empty ledger is not created.
 func (l *ledger) save() error {
 	sort.Slice(l.Entries, func(i, j int) bool { return l.Entries[i].UpdatedAt.After(l.Entries[j].UpdatedAt) })
 	data, err := json.MarshalIndent(l, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(l.path, append(data, '\n'), 0o600)
+	data = append(data, '\n')
+	if l.file == nil {
+		if len(l.Entries) == 0 {
+			return nil
+		}
+		f, err := openNoFollow(l.path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		l.file = f
+	}
+	if _, err := l.file.WriteAt(data, 0); err != nil {
+		return err
+	}
+	return l.file.Truncate(int64(len(data)))
 }
 
 func normKey(key string) string {
@@ -121,13 +210,15 @@ func (l *ledger) remove(key string) {
 // updateLedger applies fn to the ledger and saves it. Ledger problems are
 // reported as warnings: they must never fail an upload that succeeded.
 func (g *globalOptions) updateLedger(fn func(*ledger)) {
-	l, err := g.loadLedger()
+	path := g.ledgerPath()
+	l, err := openLedger(path, os.O_RDWR)
 	if err == nil {
 		fn(l)
 		err = l.save()
+		l.close()
 	}
 	if err != nil {
-		g.infof("Warning: could not update the local upload record %s: %v\n", g.ledgerPath(), err)
+		g.infof("Warning: could not update the local upload record %s: %v\n", path, err)
 	}
 }
 
