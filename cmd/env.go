@@ -11,7 +11,8 @@ import (
 )
 
 // Environment variables read by the CLI. Values in the process environment
-// take precedence over values in the .env file.
+// take precedence over values in the .env file; see dotEnvKeys for which
+// ones the .env file may set.
 const (
 	envClientID    = "MIXCLOUD_CLIENT_ID"
 	envSecret      = "MIXCLOUD_CLIENT_SECRET"
@@ -22,9 +23,22 @@ const (
 	envEnvFile     = "MIXCLOUD_ENV_FILE"
 )
 
-// loadDotEnv reads KEY=VALUE pairs from path into the process environment,
-// without overriding variables that are already set. A missing file is not
-// an error.
+// dotEnvKeys are the only variables a .env file may set. The file is found
+// in the working directory, so it may have been written by someone else:
+// anything that decides where requests (and the credentials on them) go,
+// such as MIXCLOUD_API_URL, MIXCLOUD_OAUTH_URL, HTTPS_PROXY or
+// SSL_CERT_FILE, must come from the process environment instead. The same
+// goes for MIXCLOUD_LEDGER, which decides which file the CLI writes.
+var dotEnvKeys = map[string]bool{
+	envClientID:    true,
+	envSecret:      true,
+	envRedirectURI: true,
+	envToken:       true,
+}
+
+// loadDotEnv reads the dotEnvKeys from the file at path into the process
+// environment, without overriding variables that are already set. Other
+// keys are ignored. A missing file is not an error.
 func loadDotEnv(path string) error {
 	vals, err := readDotEnv(path)
 	if err != nil {
@@ -34,6 +48,9 @@ func loadDotEnv(path string) error {
 		return err
 	}
 	for k, v := range vals {
+		if !dotEnvKeys[k] {
+			continue
+		}
 		if _, set := os.LookupEnv(k); !set {
 			os.Setenv(k, v)
 		}

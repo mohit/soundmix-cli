@@ -77,6 +77,11 @@ JSON object `{"error", "exit_code", "problems"?, "type"?, "status"?,
 ### Setup and login
 
 Configuration comes from the environment or `.env` (process env wins).
+`.env` may only set `MIXCLOUD_CLIENT_ID`, `MIXCLOUD_CLIENT_SECRET`,
+`MIXCLOUD_REDIRECT_URI` and `MIXCLOUD_ACCESS_TOKEN`; other keys in it are
+ignored. `MIXCLOUD_API_URL`, `MIXCLOUD_OAUTH_URL` and `MIXCLOUD_LEDGER` are
+read from the process environment only, so a `.env` someone else left in
+the working directory can't send your credentials to another host.
 Mixcloud only supports **browser-based** authorization, so a human must
 approve access once:
 
@@ -155,7 +160,7 @@ Gotchas, all verified against the live API:
   keep the other tags. Omitted fields (name, description, picture) are kept.
 - **The API doesn't list private uploads or drafts.** The CLI records every
   upload/visibility change it makes in `.soundmix-uploads.json` (next to
-  `.env`; override with `MIXCLOUD_LEDGER`), and `list --include-private`
+  `.env`; override with `MIXCLOUD_LEDGER` in the environment), and `list --include-private`
   merges those in. Shows made elsewhere that are private can only be fetched
   by key.
 - **Newly published shows take minutes to appear** in listings and in the
