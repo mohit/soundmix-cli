@@ -33,7 +33,9 @@ go build -o soundmix-cli .
 
 1. Create a Mixcloud app at <https://www.mixcloud.com/developers/create/>.
 2. `cp .env.example .env` and fill in `MIXCLOUD_CLIENT_ID` and
-   `MIXCLOUD_CLIENT_SECRET`. `.env` is gitignored.
+   `MIXCLOUD_CLIENT_SECRET`. `.env` is gitignored. Only the `MIXCLOUD_`
+   settings in `.env.example` (and `MIXCLOUD_LEDGER`) are read from it;
+   other variables are ignored.
 3. Log in. Mixcloud only allows browser authorization:
 
    ```bash

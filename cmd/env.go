@@ -22,9 +22,23 @@ const (
 	envEnvFile     = "MIXCLOUD_ENV_FILE"
 )
 
-// loadDotEnv reads KEY=VALUE pairs from path into the process environment,
-// without overriding variables that are already set. A missing file is not
-// an error.
+// dotEnvKeys are the only variables loadDotEnv takes from a .env file. The
+// file usually sits in the working directory, so anything else in it (e.g.
+// LD_PRELOAD) must not reach the process environment, where child processes
+// such as ffprobe would inherit it.
+var dotEnvKeys = map[string]bool{
+	envClientID:    true,
+	envSecret:      true,
+	envRedirectURI: true,
+	envToken:       true,
+	envAPIURL:      true,
+	envOAuthURL:    true,
+	envLedger:      true,
+}
+
+// loadDotEnv reads the CLI's own KEY=VALUE pairs (dotEnvKeys) from path into
+// the process environment, without overriding variables that are already
+// set. Other keys are ignored. A missing file is not an error.
 func loadDotEnv(path string) error {
 	vals, err := readDotEnv(path)
 	if err != nil {
@@ -34,6 +48,9 @@ func loadDotEnv(path string) error {
 		return err
 	}
 	for k, v := range vals {
+		if !dotEnvKeys[k] {
+			continue
+		}
 		if _, set := os.LookupEnv(k); !set {
 			os.Setenv(k, v)
 		}
