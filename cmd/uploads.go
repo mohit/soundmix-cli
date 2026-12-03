@@ -870,8 +870,10 @@ func ffprobeDuration(path string) (time.Duration, error) {
 	if err != nil {
 		return 0, errors.New("not an MP3 and ffprobe is not installed")
 	}
-	out, err := exec.Command(bin, "-v", "error", "-show_entries", "format=duration",
-		"-of", "default=noprint_wrappers=1:nokey=1", "--", path).Output()
+	cmd := exec.Command(bin, "-v", "error", "-show_entries", "format=duration",
+		"-of", "default=noprint_wrappers=1:nokey=1", "--", path)
+	cmd.Env = ffprobeEnv(os.Environ())
+	out, err := cmd.Output()
 	if err != nil {
 		return 0, fmt.Errorf("ffprobe: %w", err)
 	}
@@ -880,6 +882,22 @@ func ffprobeDuration(path string) (time.Duration, error) {
 		return 0, fmt.Errorf("ffprobe returned %q", strings.TrimSpace(string(out)))
 	}
 	return time.Duration(secs * float64(time.Second)), nil
+}
+
+// ffprobeEnv returns environ without dynamic linker variables (LD_* for
+// glibc/musl, DYLD_* for macOS), which would let them load code into ffprobe,
+// and without the CLI's MIXCLOUD_* settings, which ffprobe has no use for.
+func ffprobeEnv(environ []string) []string {
+	out := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		k, _, _ := strings.Cut(kv, "=")
+		u := strings.ToUpper(k)
+		if strings.HasPrefix(u, "LD_") || strings.HasPrefix(u, "DYLD_") || strings.HasPrefix(u, "MIXCLOUD_") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 func parsePublishDate(s string) (time.Time, error) {

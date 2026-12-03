@@ -40,7 +40,8 @@ go test -race ./...
 ### Credentials and secrets
 
 - Real credentials live only in `.env` (gitignored, mode 0600). `.env.example`
-  is the committed template; keep it in sync when adding variables.
+  is the committed template; keep it in sync when adding variables, and add
+ new ones to `dotEnvKeys` in `cmd/env.go` (other keys in `.env` are ignored).
 - Never commit `.env` or `.soundmix-uploads.json`, and never print, log or paste
   an access token or client secret. The client redacts `access_token`,
   `client_secret` and `code` from error messages; keep it that way. Note
@@ -77,6 +78,9 @@ JSON object `{"error", "exit_code", "problems"?, "type"?, "status"?,
 ### Setup and login
 
 Configuration comes from the environment or `.env` (process env wins).
+Only the CLI's own `MIXCLOUD_` settings are read from `.env`; anything else
+in it (e.g. `LD_PRELOAD`) is ignored. ffprobe runs without `LD_*`, `DYLD_*`
+or `MIXCLOUD_*` variables.
 Mixcloud only supports **browser-based** authorization, so a human must
 approve access once:
 
