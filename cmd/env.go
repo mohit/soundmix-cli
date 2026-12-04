@@ -83,10 +83,10 @@ func unquote(v string) string {
 }
 
 // setDotEnv sets (or with value "" removes) key in the .env file at path,
-// preserving other lines, and makes the file readable only by its owner.
+// preserving other lines. The new file is readable only by its owner.
 func setDotEnv(path, key, value string) error {
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	f, data, err := readPrivateFile(path)
+	if err != nil {
 		return err
 	}
 	var lines []string
@@ -114,8 +114,5 @@ func setDotEnv(path, key, value string) error {
 	if content != "" {
 		content += "\n"
 	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0o600)
+	return f.write([]byte(content))
 }

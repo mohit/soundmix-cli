@@ -97,6 +97,10 @@ Mixcloud's API doesn't list private uploads or drafts. The CLI keeps a local
 record of the shows it uploads (`.soundmix-uploads.json`, gitignored), and
 `uploads list --include-private` uses it.
 
+The CLI only uses `.env` and the upload record when each is a regular file
+owned by you (not a symlink), and it updates them by writing a new file
+readable only by you (mode 0600) and renaming it into place.
+
 ## Library
 
 ```go
