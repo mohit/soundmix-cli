@@ -45,6 +45,12 @@ go test -race ./...
   an access token or client secret. The client redacts `access_token`,
   `client_secret` and `code` from error messages; keep it that way. Note
   that the API's own `metadata=1` responses embed the token in URLs.
+- Write `.env` and the ledger only through `replacePrivateFile`
+ (`cmd/privatefile.go`): it writes a new 0600 file in the same directory
+ and renames it over the destination, so nothing is ever written through a
+ symlink, fifo or another user's file planted at that path. It refuses an
+ existing destination that is a symlink, not a regular file, or (on Unix)
+ owned by another user.
 
 ### Testing against the real Mixcloud API
 

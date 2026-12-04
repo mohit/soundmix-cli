@@ -70,7 +70,9 @@ func (l *ledger) save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(l.path, append(data, '\n'), 0o600)
+	return replacePrivateFile(l.path, func([]byte) ([]byte, error) {
+		return append(data, '\n'), nil
+	})
 }
 
 func normKey(key string) string {

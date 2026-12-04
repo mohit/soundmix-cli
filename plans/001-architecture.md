@@ -33,7 +33,8 @@ AI agents can drive reliably.
 ```
 main.go          entry point
 cmd/             CLI: root (flags, exit codes, JSON errors), auth, uploads, search,
-                 env (.env read/write), ledger (local upload record)
+                 env (.env read/write), ledger (local upload record),
+                 privatefile (write-new-then-rename for .env and the ledger)
 mixcloud/        library: client, errors, types, oauth, reads, uploads,
                  validate (limits, quota), audio (MP3 duration), tracklist
 plans/           design docs (this folder)

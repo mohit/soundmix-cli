@@ -402,6 +402,39 @@ func TestDotEnvParsing(t *testing.T) {
 	}
 }
 
+func TestSetDotEnvReplacesFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, ".env")
+	os.WriteFile(p, []byte("# keep\nA=1\n"), 0o644)
+	if err := setDotEnv(p, "B", "2"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(p); st.Mode().Perm() != 0o600 {
+		t.Fatalf("perms %v", st.Mode())
+	}
+	data, _ := os.ReadFile(p)
+	if string(data) != "# keep\nA=1\nB=2\n" {
+		t.Fatalf("%q", data)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("temp file left behind: %v", entries)
+	}
+
+	target := filepath.Join(dir, "real.env")
+	os.WriteFile(target, []byte("A=1\n"), 0o600)
+	link := filepath.Join(dir, "link.env")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("symlinks unsupported:", err)
+	}
+	if err := setDotEnv(link, "B", "2"); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Fatalf("expected symlink refusal, got %v", err)
+	}
+	if data, _ := os.ReadFile(target); string(data) != "A=1\n" {
+		t.Fatalf("symlink target modified: %q", data)
+	}
+}
+
 func TestEditTags(t *testing.T) {
 	got := editTags([]string{"House", "Disco"}, []string{"house", "Techno"}, []string{"DISCO"})
 	if strings.Join(got, ",") != "House,Techno" {

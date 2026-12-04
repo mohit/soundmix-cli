@@ -42,7 +42,12 @@ go build -o soundmix-cli .
 
    Open the printed URL, approve, and paste the code that Mixcloud shows.
    For a non-interactive flow, run `auth url`, then `auth login --code CODE`.
-   The access token is saved to `.env`.
+   The access token is saved to `.env`. The CLI rewrites `.env` (and its
+   upload record, `.soundmix-uploads.json`) by writing a new file, readable
+   only by you, and renaming it into place. It refuses to use either file if
+   it is a symlink, isn't a regular file, or is owned by another user; point
+   `--env-file` / `MIXCLOUD_ENV_FILE` (or `MIXCLOUD_LEDGER`) at the real
+   path instead.
 
 ## Usage
 
