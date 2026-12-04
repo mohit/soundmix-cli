@@ -89,6 +89,16 @@ soundmix-cli auth status --json      # verify
 The token is saved to `MIXCLOUD_ACCESS_TOKEN` in `.env`. Never ask for the
 user's Mixcloud password.
 
+`.env` is untrusted for OAuth: if it sets the client ID or redirect URI
+and the redirect leaves the machine, `auth url`/`auth login` print the client ID and redirect host to
+stderr and need the line `approve` on stdin (exit 2 otherwise). That
+approval is the account owner's call, never the agent's; pass
+`--client-id`/`--redirect-uri` with values the owner gave you instead.
+Every authorize URL carries a fresh `state` (`auth url --json` also returns
+it). The loopback flow listens on `127.0.0.1` only and ignores callbacks
+without that `state`. `MIXCLOUD_API_URL`/`MIXCLOUD_OAUTH_URL` in `.env` may
+only point at Mixcloud or a loopback IP.
+
 ### Shows are keys
 
 A show is identified by its key: `username/slug`, `/username/slug/` or a

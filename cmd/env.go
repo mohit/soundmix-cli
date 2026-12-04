@@ -23,22 +23,24 @@ const (
 )
 
 // loadDotEnv reads KEY=VALUE pairs from path into the process environment,
-// without overriding variables that are already set. A missing file is not
-// an error.
-func loadDotEnv(path string) error {
+// without overriding variables that are already set, and returns the keys
+// it set. A missing file is not an error.
+func loadDotEnv(path string) (map[string]bool, error) {
 	vals, err := readDotEnv(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
+	applied := map[string]bool{}
 	for k, v := range vals {
 		if _, set := os.LookupEnv(k); !set {
 			os.Setenv(k, v)
+			applied[k] = true
 		}
 	}
-	return nil
+	return applied, nil
 }
 
 func readDotEnv(path string) (map[string]string, error) {

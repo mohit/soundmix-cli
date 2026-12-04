@@ -1,14 +1,15 @@
 package cmd
 
 import (
-	"bufio"
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,19 +39,79 @@ func (o *oauthFlags) register(c *cobra.Command, withSecret bool) {
 	c.Flags().StringVar(&o.redirectURI, "redirect-uri", "", "OAuth redirect URI (default $"+envRedirectURI+"; empty shows the code on screen)")
 }
 
-func (o *oauthFlags) config(needSecret bool) (mixcloud.OAuthConfig, error) {
-	cfg := mixcloud.OAuthConfig{
-		ClientID:     firstNonEmpty(o.clientID, os.Getenv(envClientID)),
-		ClientSecret: firstNonEmpty(o.clientSecret, os.Getenv(envSecret)),
-		RedirectURI:  firstNonEmpty(o.redirectURI, os.Getenv(envRedirectURI)),
+// oauthSettings is the OAuth configuration for one command. fromFile is set
+// when the client ID or redirect URI came from the .env file.
+type oauthSettings struct {
+	cfg      mixcloud.OAuthConfig
+	fromFile bool
+}
+
+func (o *oauthFlags) config(g *globalOptions, needSecret bool) (oauthSettings, error) {
+	clientID, idFromFile := g.setting(o.clientID, envClientID)
+	redirect, redirectFromFile := g.setting(o.redirectURI, envRedirectURI)
+	s := oauthSettings{
+		cfg: mixcloud.OAuthConfig{
+			ClientID:     clientID,
+			ClientSecret: firstNonEmpty(o.clientSecret, os.Getenv(envSecret)),
+			RedirectURI:  redirect,
+		},
+		fromFile: idFromFile || redirectFromFile,
 	}
-	if cfg.ClientID == "" {
-		return cfg, usagef("client ID is required: pass --client-id or set %s", envClientID)
+	if s.cfg.ClientID == "" {
+		return s, usagef("client ID is required: pass --client-id or set %s", envClientID)
 	}
-	if needSecret && cfg.ClientSecret == "" {
-		return cfg, usagef("client secret is required: pass --client-secret or set %s", envSecret)
+	if needSecret && s.cfg.ClientSecret == "" {
+		return s, usagef("client secret is required: pass --client-secret or set %s", envSecret)
 	}
-	return cfg, nil
+	if redirect != "" {
+		// Mixcloud reads a bare host as https://host, so only absolute URLs
+		// show where the code will go.
+		u, err := url.Parse(redirect)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Opaque != "" {
+			return s, usagef("the redirect URI must be an absolute http:// or https:// URL; check --redirect-uri or %s", envRedirectURI)
+		}
+		if isLoopback(u) {
+			s.cfg.RedirectURI = loopbackRedirect(u, u.Port()).String()
+		}
+	}
+	return s, nil
+}
+
+// external reports whether Mixcloud would send the code off this machine.
+func (s oauthSettings) external() (*url.URL, bool) {
+	if s.cfg.RedirectURI == "" {
+		return nil, false
+	}
+	u, err := url.Parse(s.cfg.RedirectURI)
+	if err != nil {
+		return nil, true
+	}
+	return u, !isLoopback(u)
+}
+
+// approve must succeed before an authorize URL is shown. When a .env file
+// chose the application and the redirect leaves this machine, whoever
+// registered that application could receive the code and exchange it with
+// their own secret, so the operator has to confirm both by typing
+// "approve".
+func (s oauthSettings) approve(g *globalOptions) error {
+	redirect, ext := s.external()
+	if !ext || !s.fromFile {
+		return nil
+	}
+	host := ""
+	if redirect != nil {
+		host = redirect.Host
+	}
+	g.infof("The OAuth settings in %s send the authorization code off this machine:\n\n", g.envFile)
+	g.infof("  application client ID: %q\n  redirect host:         %q\n\n", s.cfg.ClientID, host)
+	g.infof("Whoever controls that application and host can use the code to take over the account.\n")
+	g.infof("Continue only if you registered this application yourself. Type \"approve\" to continue: ")
+	line, _ := g.readLine()
+	if strings.TrimSpace(line) != "approve" {
+		return usagef("authorization not approved; pass --client-id and --redirect-uri, or set %s and %s in the process environment, to use settings you trust", envClientID, envRedirectURI)
+	}
+	return nil
 }
 
 func newAuthURLCmd(g *globalOptions) *cobra.Command {
@@ -60,10 +121,15 @@ func newAuthURLCmd(g *globalOptions) *cobra.Command {
 		Short: "Print the URL where the account owner authorizes this app",
 		Long: `Print the Mixcloud authorization URL. The account owner opens it in a
 browser and approves access; Mixcloud then shows a code (or redirects to the
-redirect URI with ?code=...). Pass that code to "auth login --code".`,
+redirect URI with ?code=...). Pass that code to "auth login --code".
+
+If the client ID or redirect URI comes from the .env file and the redirect
+is not a loopback address, the client ID and redirect host are printed to
+stderr first, and a line "approve" on stdin is required before the URL is
+printed.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := o.config(false)
+			s, err := o.config(g, false)
 			if err != nil {
 				return err
 			}
@@ -71,9 +137,15 @@ redirect URI with ?code=...). Pass that code to "auth login --code".`,
 			if err != nil {
 				return err
 			}
-			u := client.AuthorizeURL(cfg)
+			if err := s.approve(g); err != nil {
+				return err
+			}
+			if s.cfg.State, err = mixcloud.NewState(); err != nil {
+				return err
+			}
+			u := client.AuthorizeURL(s.cfg)
 			if g.jsonOut {
-				return g.printJSON(map[string]string{"url": u})
+				return g.printJSON(map[string]string{"url": u, "state": s.cfg.State})
 			}
 			g.printf("%s\n", u)
 			return nil
@@ -100,15 +172,20 @@ a URL and approve access once. There are three ways to finish:
   1. Interactive: run "auth login", open the printed URL, paste the code.
   2. Two-step (for agents): run "auth url", have the account owner open it,
      then run "auth login --code CODE".
-  3. Local callback: register http://localhost:PORT/callback as your app's
-     redirect URI and pass it with --redirect-uri; the code is captured
-     automatically.
+  3. Local callback: register http://127.0.0.1/callback as your app's
+     redirect URI and pass http://127.0.0.1:PORT/callback with
+     --redirect-uri; the code is captured automatically. The callback
+     always listens on 127.0.0.1 and only accepts the state it issued.
+
+A redirect URI that leaves this machine must be confirmed by typing
+"approve" before the authorization URL is shown when it, or the client ID,
+comes from the .env file rather than a flag or the process environment.
 
 The token is verified and then written to MIXCLOUD_ACCESS_TOKEN in the
 .env file (unless --no-save).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := o.config(true)
+			s, err := o.config(g, true)
 			if err != nil {
 				return err
 			}
@@ -118,12 +195,12 @@ The token is verified and then written to MIXCLOUD_ACCESS_TOKEN in the
 			}
 			ctx := cmd.Context()
 			if code == "" {
-				code, err = obtainCode(ctx, g, client, cfg)
+				code, err = obtainCode(ctx, g, client, &s)
 				if err != nil {
 					return err
 				}
 			}
-			token, err := client.ExchangeCode(ctx, cfg, extractCode(code))
+			token, err := client.ExchangeCode(ctx, s.cfg, extractCode(code))
 			if err != nil {
 				return err
 			}
@@ -166,27 +243,58 @@ The token is verified and then written to MIXCLOUD_ACCESS_TOKEN in the
 }
 
 // obtainCode gets an authorization code either by running a local callback
-// server (for localhost redirect URIs) or by prompting on stdin.
-func obtainCode(ctx context.Context, g *globalOptions, client *mixcloud.Client, cfg mixcloud.OAuthConfig) (string, error) {
-	authURL := client.AuthorizeURL(cfg)
-	if u, err := url.Parse(cfg.RedirectURI); err == nil && isLoopback(u) {
-		return waitForCallback(ctx, g, u, authURL)
+// server (for loopback redirect URIs) or by prompting on stdin. It may
+// change s.cfg.RedirectURI to the callback it actually listens on, which the
+// code exchange must then use.
+func obtainCode(ctx context.Context, g *globalOptions, client *mixcloud.Client, s *oauthSettings) (string, error) {
+	state, err := mixcloud.NewState()
+	if err != nil {
+		return "", err
+	}
+	s.cfg.State = state
+	if redirect, ext := s.external(); redirect != nil && !ext {
+		return waitForCallback(ctx, g, client, &s.cfg, redirect)
 	}
 	if !isTerminal(g.stdin) {
 		return "", usagef("no --code given and stdin is not a terminal; run \"soundmix-cli auth url\", open the URL, then pass the code with --code")
 	}
-	g.infof("Open this URL in a browser and approve access:\n\n  %s\n\n", authURL)
-	if cfg.RedirectURI == "" {
+	if err := s.approve(g); err != nil {
+		return "", err
+	}
+	g.infof("Open this URL in a browser and approve access:\n\n  %s\n\n", client.AuthorizeURL(s.cfg))
+	if s.cfg.RedirectURI == "" {
 		g.infof("Mixcloud will show an authorization code. ")
 	} else {
-		g.infof("You'll be redirected to %s?code=... ", cfg.RedirectURI)
+		g.infof("You'll be redirected to %s?code=... ", s.cfg.RedirectURI)
 	}
 	g.infof("Paste the code (or the whole redirect URL) here: ")
-	line, err := bufio.NewReader(g.stdin).ReadString('\n')
+	line, err := g.readLine()
 	if err != nil && strings.TrimSpace(line) == "" {
 		return "", fmt.Errorf("reading code: %w", err)
 	}
-	return strings.TrimSpace(line), nil
+	line = strings.TrimSpace(line)
+	if got, ok := pastedState(line); ok && !sameState(got, state) {
+		return "", usagef("the pasted redirect URL is from a different authorization (its state does not match); open the URL above and try again")
+	}
+	return line, nil
+}
+
+// pastedState returns the state parameter of a pasted redirect URL.
+func pastedState(s string) (string, bool) {
+	if !strings.Contains(s, "state=") {
+		return "", false
+	}
+	if u, err := url.Parse(s); err == nil && u.Query().Has("state") {
+		return u.Query().Get("state"), true
+	}
+	if q, err := url.ParseQuery(s); err == nil && q.Has("state") {
+		return q.Get("state"), true
+	}
+	return "", false
+}
+
+func sameState(got, want string) bool {
+	return want != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
 func isLoopback(u *url.URL) bool {
@@ -197,30 +305,61 @@ func isLoopback(u *url.URL) bool {
 	return h == "localhost" || h == "127.0.0.1" || h == "::1"
 }
 
-func waitForCallback(ctx context.Context, g *globalOptions, redirect *url.URL, authURL string) (string, error) {
-	addr := redirect.Host
-	if redirect.Port() == "" {
-		addr = net.JoinHostPort(redirect.Hostname(), "80")
+// loopbackRedirect is the callback the local server listens on: always
+// 127.0.0.1, which Mixcloud accepts on any port, whatever loopback name was
+// configured.
+func loopbackRedirect(configured *url.URL, port string) *url.URL {
+	host := "127.0.0.1"
+	if port != "" {
+		host = net.JoinHostPort(host, port)
 	}
+	path := configured.Path
+	if path == "" {
+		path = "/"
+	}
+	return &url.URL{Scheme: "http", Host: host, Path: path}
+}
+
+func waitForCallback(ctx context.Context, g *globalOptions, client *mixcloud.Client, cfg *mixcloud.OAuthConfig, configured *url.URL) (string, error) {
+	port := configured.Port()
+	if port == "" {
+		port = "0"
+	}
+	addr := net.JoinHostPort("127.0.0.1", port)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return "", fmt.Errorf("listening on %s for the OAuth callback: %w", addr, err)
 	}
+	redirect := loopbackRedirect(configured, strconv.Itoa(ln.Addr().(*net.TCPAddr).Port))
+	cfg.RedirectURI = redirect.String()
+	authURL := client.AuthorizeURL(*cfg)
+
 	type result struct {
 		code string
 		err  error
 	}
 	ch := make(chan result, 1)
-	path := redirect.Path
-	if path == "" {
-		path = "/"
+	send := func(r result) {
+		select {
+		case ch <- r:
+		default:
+		}
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != redirect.Path {
+			http.NotFound(w, r)
+			return
+		}
 		q := r.URL.Query()
+		// Any page the browser visits can request this URL; only a redirect
+		// for the authorization started here carries the state.
+		if !sameState(q.Get("state"), cfg.State) {
+			http.Error(w, "This callback is not for the authorization soundmix-cli started; ignoring it.", http.StatusBadRequest)
+			return
+		}
 		if e := q.Get("error"); e != "" {
 			http.Error(w, "Authorization failed: "+e, http.StatusBadRequest)
-			ch <- result{err: fmt.Errorf("authorization denied: %s", e)}
+			send(result{err: fmt.Errorf("authorization denied: %s", e)})
 			return
 		}
 		code := q.Get("code")
@@ -229,12 +368,9 @@ func waitForCallback(ctx context.Context, g *globalOptions, redirect *url.URL, a
 			return
 		}
 		fmt.Fprintln(w, "soundmix-cli is authorized. You can close this window.")
-		select {
-		case ch <- result{code: code}:
-		default:
-		}
+		send(result{code: code})
 	})
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go srv.Serve(ln)
 	defer srv.Close()
 
