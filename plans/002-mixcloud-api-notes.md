@@ -12,6 +12,16 @@ whenever you learn something new.
 - OAuth 2.0, browser only: `https://www.mixcloud.com/oauth/authorize?client_id=…[&redirect_uri=…]`,
   then `GET https://www.mixcloud.com/oauth/access_token?client_id&redirect_uri&client_secret&code`.
   Omitting `redirect_uri` makes Mixcloud show the code on screen.
+- (Docs reviewed 2026-12-04.) `state` is echoed unchanged on the redirect,
+  including with `error=access_denied`. Loopback redirects must use
+  `http://127.0.0.1/…` or `http://[::1]/…` (any port is accepted);
+  `localhost` must match a registered URI exactly. A bare host
+  `redirect_uri` such as `example.com` is read as `https://example.com`.
+  The CLI sends a fresh `state` on every authorize URL, always advertises
+  and listens on `127.0.0.1` for the loopback flow, rejects redirect URIs
+  that are not absolute http(s) URLs, and asks for an explicit `approve`
+  before showing an authorize URL with an off-machine redirect when the
+  client ID or redirect came from `.env`.
 - Token goes in the `access_token` query parameter. `/me/` needs it.
 - Lists: `limit`, `offset`, `since`, `until`; `paging.next/previous` links
   page by date unless the first request has `offset`.

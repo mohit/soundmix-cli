@@ -44,6 +44,22 @@ go build -o soundmix-cli .
    For a non-interactive flow, run `auth url`, then `auth login --code CODE`.
    The access token is saved to `.env`.
 
+   A `.env` file can be planted by anyone who can write to the directory
+   you run in, so OAuth settings from it are not trusted blindly:
+
+   - If the client ID or redirect URI comes from `.env` and the redirect is
+     not a loopback address, `auth url` and `auth login` print the client
+     ID and redirect host and wait for you to type `approve`. Pass
+     `--client-id` and `--redirect-uri`, or set them in the environment, to
+     skip this.
+   - A loopback redirect (`http://127.0.0.1:PORT/callback`; register
+     `http://127.0.0.1/callback` on your app) is always served on
+     `127.0.0.1`, and only a callback that echoes the authorization's
+     `state` is accepted.
+   - `MIXCLOUD_API_URL` and `MIXCLOUD_OAUTH_URL` in `.env` may only point at
+     Mixcloud or `127.0.0.1`/`::1`.
+   - The token is not written to a `.env` that belongs to another user.
+
 ## Usage
 
 ```bash

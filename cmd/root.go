@@ -2,11 +2,14 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"time"
@@ -35,6 +38,30 @@ type globalOptions struct {
 	stdout  io.Writer
 	stderr  io.Writer
 	stdin   io.Reader
+	lines   *bufio.Reader
+	// fromDotEnv holds the variables that came from the .env file rather
+	// than the process environment. Anyone who can write into the working
+	// directory can supply that file.
+	fromDotEnv map[string]bool
+}
+
+// setting returns flag if set, else the environment variable key, and
+// whether the value came from the .env file.
+func (g *globalOptions) setting(flag, key string) (string, bool) {
+	if flag != "" {
+		return flag, false
+	}
+	v := os.Getenv(key)
+	return v, v != "" && g.fromDotEnv[key]
+}
+
+// readLine reads one line from stdin. All prompts share one buffered reader
+// so that input typed ahead for a later prompt is not lost.
+func (g *globalOptions) readLine() (string, error) {
+	if g.lines == nil {
+		g.lines = bufio.NewReader(g.stdin)
+	}
+	return g.lines.ReadString('\n')
 }
 
 // usageError marks errors caused by bad input, so they exit with code 2.
@@ -85,7 +112,9 @@ Run "soundmix-cli auth login" once to get an access token.`,
 				path = ".env"
 			}
 			g.envFile = path
-			return loadDotEnv(path)
+			applied, err := loadDotEnv(path)
+			g.fromDotEnv = applied
+			return err
 		},
 	}
 	pf := root.PersistentFlags()
@@ -113,13 +142,42 @@ func (g *globalOptions) client(needToken bool) (*mixcloud.Client, error) {
 		mixcloud.WithUserAgent("github.com/mohit/soundmix-cli/" + Version),
 		mixcloud.WithRateLimitRetry(2 * time.Minute),
 	}
-	if u := os.Getenv(envAPIURL); u != "" {
-		opts = append(opts, mixcloud.WithBaseURL(u))
-	}
-	if u := os.Getenv(envOAuthURL); u != "" {
-		opts = append(opts, mixcloud.WithOAuthBaseURL(u))
+	for _, e := range []struct {
+		key string
+		opt func(string) mixcloud.Option
+	}{{envAPIURL, mixcloud.WithBaseURL}, {envOAuthURL, mixcloud.WithOAuthBaseURL}} {
+		u, fromFile := g.setting("", e.key)
+		if u == "" {
+			continue
+		}
+		// The API URL receives the access token and the OAuth URL receives
+		// the code and client secret, so a .env file may only point them at
+		// Mixcloud or at this machine.
+		if fromFile && !trustedEndpoint(u) {
+			return nil, usagef("%s in %s must point at Mixcloud or a loopback IP address (127.0.0.1 or ::1); set it in the process environment to use another host", e.key, g.envFile)
+		}
+		opts = append(opts, e.opt(u))
 	}
 	return mixcloud.New(opts...)
+}
+
+func trustedEndpoint(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	switch u.Scheme {
+	case "https":
+		if h == "api.mixcloud.com" || h == "www.mixcloud.com" {
+			return true
+		}
+	case "http":
+	default:
+		return false
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 type authError struct{ error }
