@@ -58,6 +58,7 @@ go build -o soundmix-cli .
      `state` is accepted.
    - `MIXCLOUD_API_URL` and `MIXCLOUD_OAUTH_URL` in `.env` may only point at
      Mixcloud or `127.0.0.1`/`::1`.
+   - The token is not written to a `.env` that belongs to another user.
 
 ## Usage
 

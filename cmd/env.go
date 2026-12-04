@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"strconv"
@@ -86,9 +87,25 @@ func unquote(v string) string {
 
 // setDotEnv sets (or with value "" removes) key in the .env file at path,
 // preserving other lines, and makes the file readable only by its owner.
+// It refuses a file that belongs to another user, who could read the token.
 func setDotEnv(path, key, value string) error {
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !ownedByCurrentUser(fi) {
+		return fmt.Errorf("%s belongs to another user; refusing to write %s to it", path, key)
+	}
+	if err := f.Chmod(0o600); err != nil {
+		return err
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
 		return err
 	}
 	var lines []string
@@ -116,8 +133,11 @@ func setDotEnv(path, key, value string) error {
 	if content != "" {
 		content += "\n"
 	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+	if err := f.Truncate(0); err != nil {
 		return err
 	}
-	return os.Chmod(path, 0o600)
+	if _, err := f.WriteAt([]byte(content), 0); err != nil {
+		return err
+	}
+	return f.Close()
 }
