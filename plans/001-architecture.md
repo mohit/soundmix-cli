@@ -68,7 +68,11 @@ drafts, and listings lag behind publishes by minutes. The CLI records keys
 and the visibility it last set in `.soundmix-uploads.json`. That file is used for:
 `list --include-private`, accurate `status`, and a quota count that includes
 shows published but not yet counted. It's best-effort: failures to write it
-only warn, and shows managed outside the CLI are unknown to it.
+only warn, and shows managed outside the CLI are unknown to it. It lists
+private show keys and local audio paths, so, like `.env`, it is never written
+in place: it must be a regular file owned by the current user (symlinks are
+refused), and updates are written to a new 0600 file that is renamed over it
+only if the path still names the file that was read.
 
 **Status model.** Derived per show: in profile listing → `public`;
 anonymously unreachable → `draft` (or `scheduled` if the ledger says so);

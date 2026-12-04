@@ -3,8 +3,6 @@ package cmd
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -38,7 +36,7 @@ type ledgerEntry struct {
 }
 
 type ledger struct {
-	path    string
+	file    *privateFile
 	Entries []ledgerEntry `json:"uploads"`
 }
 
@@ -50,13 +48,13 @@ func (g *globalOptions) ledgerPath() string {
 }
 
 func (g *globalOptions) loadLedger() (*ledger, error) {
-	l := &ledger{path: g.ledgerPath()}
-	data, err := os.ReadFile(l.path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return l, nil
-	}
+	f, data, err := readPrivateFile(g.ledgerPath())
 	if err != nil {
 		return nil, err
+	}
+	l := &ledger{file: f}
+	if !f.exists() {
+		return l, nil
 	}
 	if err := json.Unmarshal(data, l); err != nil {
 		return nil, err
@@ -70,7 +68,7 @@ func (l *ledger) save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(l.path, append(data, '\n'), 0o600)
+	return l.file.write(append(data, '\n'))
 }
 
 func normKey(key string) string {
