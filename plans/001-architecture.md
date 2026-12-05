@@ -50,6 +50,10 @@ the entire audio file (up to 4 GiB) has been received. So `UploadRequest.Validat
 checks every documented limit, and the CLI adds two checks that need I/O:
 audio length ≥ 15 min (`MP3Duration`, ffprobe fallback) and the free-account
 published-show quota. `--dry-run` runs everything without sending.
+ffprobe runs with `-protocol_whitelist file` and a `-format_whitelist` of
+plain audio demuxers, so an input that is really a playlist (HLS, DASH,
+concat, …) is rejected instead of making ffprobe open the URLs or paths it
+names.
 
 **Stream uploads with an exact Content-Length.** The multipart body is
 written through an `io.Pipe`, so files are never buffered. The length is

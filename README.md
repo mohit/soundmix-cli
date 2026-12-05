@@ -84,7 +84,10 @@ Mixcloud only reports validation errors after the whole file has
 uploaded, and it silently refuses to publish shows under 15 minutes. So
 `create` and `publish` check these first:
 
-- audio length is at least 15 minutes, and size is at most 4 GiB
+- audio length is at least 15 minutes, and size is at most 4 GiB. MP3
+  length is read natively; other formats use `ffprobe`, which is limited to
+  reading the file itself (playlists such as HLS, DASH or concat are
+  rejected rather than followed)
 - free accounts can have at most 10 published shows
 - description is at most 1000 characters, there are at most 5 tags and
   2 hosts, and cover art is at most 10 MiB
