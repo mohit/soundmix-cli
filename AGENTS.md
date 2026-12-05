@@ -107,7 +107,8 @@ soundmix-cli --json uploads create mix.mp3 ...  # same flags, without --dry-run
 Pre-flight checks (run before any bytes are sent; failures exit 2):
 
 - audio **at least 15 minutes** (Mixcloud's rule for shows), at most 4 GiB.
-  MP3 length is read natively; other formats need `ffprobe`.
+  MP3 length is read natively; other formats need `ffprobe`, which may
+ only read the file itself: playlists (HLS, DASH, concat) are rejected.
 - free accounts: at most **10 published shows** (skipped for `--unlisted`).
 - name required; description ≤ 1000 characters; ≤ 5 tags; ≤ 2 `--host`;
   cover art ≤ 10 MiB; `--publish-date` must be in the future.

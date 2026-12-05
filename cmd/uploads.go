@@ -865,13 +865,24 @@ func audioDuration(path string) (time.Duration, error) {
 	return ffprobeDuration(path)
 }
 
+// ffprobeFormats are the demuxers ffprobe may use for the length check. They
+// read only the input itself: playlist and reference demuxers (hls, dash,
+// concat, ...) would make ffprobe open URLs or paths named inside the file.
+const ffprobeFormats = "mp3,mov,aac,ogg,flac,wav,w64,aiff,caf,matroska,asf,ape,wv,tta,mpc,mpc8,ac3,eac3,dts,truehd,amr,au,dsf"
+
 func ffprobeDuration(path string) (time.Duration, error) {
 	bin, err := exec.LookPath("ffprobe")
 	if err != nil {
 		return 0, errors.New("not an MP3 and ffprobe is not installed")
 	}
-	out, err := exec.Command(bin, "-v", "error", "-show_entries", "format=duration",
-		"-of", "default=noprint_wrappers=1:nokey=1", "--", path).Output()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return 0, err
+	}
+	out, err := exec.Command(bin, "-v", "error",
+		"-protocol_whitelist", "file", "-format_whitelist", ffprobeFormats,
+		"-show_entries", "format=duration",
+		"-of", "default=noprint_wrappers=1:nokey=1", "--", "file:"+abs).Output()
 	if err != nil {
 		return 0, fmt.Errorf("ffprobe: %w", err)
 	}
