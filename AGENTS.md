@@ -82,12 +82,17 @@ approve access once:
 
 ```bash
 soundmix-cli auth url --json         # give this URL to the account owner
-soundmix-cli auth login --code CODE  # they paste back the code (or full redirect URL)
+soundmix-cli auth login --code-file FILE  # FILE (mode 0600) holds the code or full redirect URL they paste back
 soundmix-cli auth status --json      # verify
 ```
 
-The token is saved to `MIXCLOUD_ACCESS_TOKEN` in `.env`. Never ask for the
-user's Mixcloud password.
+`--code-file -` reads the code from stdin instead. The token is saved to
+`MIXCLOUD_ACCESS_TOKEN` in `.env`. Never ask for the user's Mixcloud password.
+
+There are no `--token`, `--client-secret` or `--code` flags: other local
+users can read a process's command line, so the access token and client
+secret come only from the environment or `.env`, and the login code from a
+file or stdin. Don't add credential flags back.
 
 ### Shows are keys
 

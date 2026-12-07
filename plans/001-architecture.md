@@ -89,3 +89,12 @@ body should be the caller's decision.
 (as documented). `url.Error`s are rewritten to redact `access_token`,
 `client_secret` and `code`; paging links are only followed if they point at
 the API host, so a tampered response can't exfiltrate the token.
+
+**No credentials on the command line.** Any local user can read a
+process's command line (`/proc/<pid>/cmdline`) while it runs, which for an
+upload can be a long time. So the CLI has no `--token`, `--client-secret`
+or `--code` flags: the access token and client secret come only from the
+environment or `.env` (mode 0600), and `auth login` takes the one-time code
+at an interactive prompt, from the loopback callback, or with
+`--code-file FILE|-`. A code file that other users can access is refused;
+the check is on the opened file, so the file can't be swapped after it.
