@@ -368,7 +368,7 @@ func TestLoginWithCodeSavesToken(t *testing.T) {
 	dir := t.TempDir()
 	env := filepath.Join(dir, ".env")
 	os.WriteFile(env, []byte("# creds\n"+envClientID+"=id\n"+envSecret+"=secret\n"+envAPIURL+"="+api.URL+"\n"+envOAuthURL+"="+oauth.URL+"/oauth/\n"), 0o600)
-	code, stdout, stderr := runCLI(t, dir, api, "", "auth", "login", "--code", "https://example.com/cb?code=the-code")
+	code, stdout, stderr := runCLI(t, dir, api, "https://example.com/cb?code=the-code\n", "auth", "login", "--code-file", "-")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, stderr)
 	}
@@ -386,6 +386,55 @@ func TestLoginWithCodeSavesToken(t *testing.T) {
 	vals, _ = readDotEnv(env)
 	if code != 0 || vals[envToken] != "" || vals[envSecret] != "secret" {
 		t.Fatalf("after logout: %v", vals)
+	}
+}
+
+func TestLoginCodeFile(t *testing.T) {
+	api := newFakeAPI(t)
+	oauth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("code") != "the-code" {
+			w.WriteHeader(400)
+			fmt.Fprint(w, `{"error": {"type": "OAuthException", "message": "bad code"}}`)
+			return
+		}
+		io.WriteString(w, `{"access_token": "test-token"}`)
+	}))
+	defer oauth.Close()
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, ".env"), []byte(envClientID+"=id\n"+envSecret+"=secret\n"+envAPIURL+"="+api.URL+"\n"+envOAuthURL+"="+oauth.URL+"/oauth/\n"), 0o600)
+	codeFile := filepath.Join(dir, "code")
+
+	os.WriteFile(codeFile, []byte("the-code\n"), 0o644)
+	os.Chmod(codeFile, 0o644)
+	code, _, stderr := runCLI(t, dir, api, "", "--json", "auth", "login", "--no-save", "--code-file", codeFile)
+	if code != exitInvalid || !strings.Contains(stderr, "chmod 600") {
+		t.Fatalf("world-readable code file: exit %d, stderr %s", code, stderr)
+	}
+
+	os.Chmod(codeFile, 0o600)
+	code, stdout, stderr := runCLI(t, dir, api, "", "--json", "auth", "login", "--no-save", "--code-file", codeFile)
+	if code != 0 || !strings.Contains(stdout, `"username": "dj"`) {
+		t.Fatalf("exit %d, stdout %s, stderr %s", code, stdout, stderr)
+	}
+
+	code, _, stderr = runCLI(t, dir, api, "", "--json", "auth", "login", "--no-save", "--code-file", "-")
+	if code != exitInvalid || !strings.Contains(stderr, "no authorization code") {
+		t.Fatalf("empty stdin: exit %d, stderr %s", code, stderr)
+	}
+}
+
+func TestCredentialFlagsRemoved(t *testing.T) {
+	api := newFakeAPI(t)
+	for _, args := range [][]string{
+		{"uploads", "quota", "--token", "x"},
+		{"auth", "status", "--token=x"},
+		{"auth", "login", "--client-secret", "x"},
+		{"auth", "login", "--code", "x"},
+	} {
+		code, _, stderr := runCLI(t, t.TempDir(), api, "", args...)
+		if code != exitInvalid || !strings.Contains(stderr, "unknown flag") {
+			t.Fatalf("%v: exit %d, stderr %s", args, code, stderr)
+		}
 	}
 }
 

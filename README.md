@@ -41,8 +41,14 @@ go build -o soundmix-cli .
    ```
 
    Open the printed URL, approve, and paste the code that Mixcloud shows.
-   For a non-interactive flow, run `auth url`, then `auth login --code CODE`.
+   For a non-interactive flow, run `auth url`, then
+   `auth login --code-file FILE` with the code in a file only you can read
+   (`chmod 600`), or `--code-file -` to read it from stdin.
    The access token is saved to `.env`.
+
+   Credentials are never accepted as command-line flags, because other
+   users on the same machine can read a process's command line. The client
+   secret and access token come only from the environment or `.env`.
 
 ## Usage
 

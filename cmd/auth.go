@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -26,29 +28,28 @@ func newAuthCmd(g *globalOptions) *cobra.Command {
 	return c
 }
 
+// oauthFlags holds the non-secret OAuth settings. The client secret is read
+// only from the environment or .env, never from a flag.
 type oauthFlags struct {
-	clientID, clientSecret, redirectURI string
+	clientID, redirectURI string
 }
 
-func (o *oauthFlags) register(c *cobra.Command, withSecret bool) {
+func (o *oauthFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&o.clientID, "client-id", "", "application client ID (default $"+envClientID+")")
-	if withSecret {
-		c.Flags().StringVar(&o.clientSecret, "client-secret", "", "application client secret (default $"+envSecret+")")
-	}
 	c.Flags().StringVar(&o.redirectURI, "redirect-uri", "", "OAuth redirect URI (default $"+envRedirectURI+"; empty shows the code on screen)")
 }
 
 func (o *oauthFlags) config(needSecret bool) (mixcloud.OAuthConfig, error) {
 	cfg := mixcloud.OAuthConfig{
 		ClientID:     firstNonEmpty(o.clientID, os.Getenv(envClientID)),
-		ClientSecret: firstNonEmpty(o.clientSecret, os.Getenv(envSecret)),
+		ClientSecret: os.Getenv(envSecret),
 		RedirectURI:  firstNonEmpty(o.redirectURI, os.Getenv(envRedirectURI)),
 	}
 	if cfg.ClientID == "" {
 		return cfg, usagef("client ID is required: pass --client-id or set %s", envClientID)
 	}
 	if needSecret && cfg.ClientSecret == "" {
-		return cfg, usagef("client secret is required: pass --client-secret or set %s", envSecret)
+		return cfg, usagef("client secret is required: set %s in the environment or the .env file", envSecret)
 	}
 	return cfg, nil
 }
@@ -60,7 +61,8 @@ func newAuthURLCmd(g *globalOptions) *cobra.Command {
 		Short: "Print the URL where the account owner authorizes this app",
 		Long: `Print the Mixcloud authorization URL. The account owner opens it in a
 browser and approves access; Mixcloud then shows a code (or redirects to the
-redirect URI with ?code=...). Pass that code to "auth login --code".`,
+redirect URI with ?code=...). Pass that code to "auth login", either pasted
+at its prompt or with --code-file.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := o.config(false)
@@ -79,15 +81,15 @@ redirect URI with ?code=...). Pass that code to "auth login --code".`,
 			return nil
 		},
 	}
-	o.register(c, false)
+	o.register(c)
 	return c
 }
 
 func newAuthLoginCmd(g *globalOptions) *cobra.Command {
 	var (
-		o      oauthFlags
-		code   string
-		noSave bool
+		o        oauthFlags
+		codeFile string
+		noSave   bool
 	)
 	c := &cobra.Command{
 		Use:   "login",
@@ -99,13 +101,16 @@ a URL and approve access once. There are three ways to finish:
 
   1. Interactive: run "auth login", open the printed URL, paste the code.
   2. Two-step (for agents): run "auth url", have the account owner open it,
-     then run "auth login --code CODE".
+     then run "auth login --code-file FILE" with the code (or the redirect
+     URL) in FILE, or "--code-file -" to read it from stdin. FILE must not
+     be readable by other users (chmod 600).
   3. Local callback: register http://localhost:PORT/callback as your app's
      redirect URI and pass it with --redirect-uri; the code is captured
      automatically.
 
-The token is verified and then written to MIXCLOUD_ACCESS_TOKEN in the
-.env file (unless --no-save).`,
+The client secret is read from MIXCLOUD_CLIENT_SECRET (environment or .env
+file). The token is verified and then written to MIXCLOUD_ACCESS_TOKEN in
+the .env file (unless --no-save).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := o.config(true)
@@ -117,11 +122,14 @@ The token is verified and then written to MIXCLOUD_ACCESS_TOKEN in the
 				return err
 			}
 			ctx := cmd.Context()
-			if code == "" {
+			var code string
+			if codeFile != "" {
+				code, err = readCodeFile(codeFile, g.stdin)
+			} else {
 				code, err = obtainCode(ctx, g, client, cfg)
-				if err != nil {
-					return err
-				}
+			}
+			if err != nil {
+				return err
 			}
 			token, err := client.ExchangeCode(ctx, cfg, extractCode(code))
 			if err != nil {
@@ -159,10 +167,43 @@ The token is verified and then written to MIXCLOUD_ACCESS_TOKEN in the
 			return nil
 		},
 	}
-	o.register(c, true)
-	c.Flags().StringVar(&code, "code", "", "authorization code (or the full redirect URL containing it)")
+	o.register(c)
+	c.Flags().StringVar(&codeFile, "code-file", "", "read the authorization code (or the redirect URL containing it) from this file; - for stdin")
 	c.Flags().BoolVar(&noSave, "no-save", false, "print the token instead of saving it to the .env file")
 	return c
+}
+
+// readCodeFile reads an authorization code from the first line of path, or
+// of stdin when path is "-". A file other users can read or write is
+// refused, since they could redeem the code first.
+func readCodeFile(path string, stdin io.Reader) (string, error) {
+	r := stdin
+	name := "stdin"
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return "", usagef("reading authorization code: %v", err)
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil {
+			return "", fmt.Errorf("reading authorization code: %w", err)
+		}
+		if runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
+			return "", usagef("%s is accessible by other users (mode %o); run chmod 600 on it", path, st.Mode().Perm())
+		}
+		r = f
+		name = path
+	}
+	line, err := bufio.NewReader(io.LimitReader(r, 64<<10)).ReadString('\n')
+	code := strings.TrimSpace(line)
+	if code == "" {
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", fmt.Errorf("reading authorization code from %s: %w", name, err)
+		}
+		return "", usagef("no authorization code in %s", name)
+	}
+	return code, nil
 }
 
 // obtainCode gets an authorization code either by running a local callback
@@ -173,7 +214,7 @@ func obtainCode(ctx context.Context, g *globalOptions, client *mixcloud.Client, 
 		return waitForCallback(ctx, g, u, authURL)
 	}
 	if !isTerminal(g.stdin) {
-		return "", usagef("no --code given and stdin is not a terminal; run \"soundmix-cli auth url\", open the URL, then pass the code with --code")
+		return "", usagef("no --code-file given and stdin is not a terminal; run \"soundmix-cli auth url\", open the URL, then pass the code with --code-file FILE (or --code-file - to read stdin)")
 	}
 	g.infof("Open this URL in a browser and approve access:\n\n  %s\n\n", authURL)
 	if cfg.RedirectURI == "" {

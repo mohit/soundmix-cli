@@ -31,10 +31,13 @@ var Version = "dev"
 type globalOptions struct {
 	jsonOut bool
 	envFile string
-	token   string
-	stdout  io.Writer
-	stderr  io.Writer
-	stdin   io.Reader
+	// token overrides $MIXCLOUD_ACCESS_TOKEN after "auth login". It must
+	// never be settable from a flag: other local users can read the
+	// process command line.
+	token  string
+	stdout io.Writer
+	stderr io.Writer
+	stdin  io.Reader
 }
 
 // usageError marks errors caused by bad input, so they exit with code 2.
@@ -91,7 +94,6 @@ Run "soundmix-cli auth login" once to get an access token.`,
 	pf := root.PersistentFlags()
 	pf.BoolVar(&g.jsonOut, "json", false, "print machine-readable JSON")
 	pf.StringVar(&g.envFile, "env-file", "", "path to the .env file (default .env, or $"+envEnvFile+")")
-	pf.StringVar(&g.token, "token", "", "access token (default $"+envToken+")")
 
 	root.AddCommand(newAuthCmd(g), newUploadsCmd(g), newSearchCmd(g))
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error { return usageError{err} })
